@@ -209,6 +209,49 @@ class SyncAgentsTest(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertIn("standalone clean-slate-architecture", res.stderr)
 
+    def test_init_scaffolds_fresh_repo_and_passes_strict_check(self) -> None:
+        repo, script = self.make_consumer_repo(agents_text=None, claude_mode="none")
+
+        res = self.run_sync(script, "--init")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue((repo / "AGENTS.md").is_file())
+        self.assertTrue((repo / "CLAUDE.md").is_symlink())
+        self.assertEqual(os.readlink(repo / "CLAUDE.md"), "AGENTS.md")
+
+        agents = (repo / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("docs/clean-slate-architecture/SPEC.md", agents)
+        self.assertIn(f"(CSA v{UPSTREAM_VERSION})", agents)
+        self.assertIn("## Authoring Rules\n", agents)
+
+        check = self.run_sync(script, "--check", "--strict-claude-symlink")
+        self.assertEqual(check.returncode, 0, check.stderr)
+
+    def test_init_preserves_existing_agents_without_markers(self) -> None:
+        existing = "# Existing Project Guide\n\n- Keep my existing notes.\n"
+        repo, script = self.make_consumer_repo(agents_text=existing, claude_mode="none")
+
+        res = self.run_sync(script, "--init")
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+        agents = (repo / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("- Keep my existing notes.", agents)
+        self.assertIn("<!-- csa-kernel:start -->", agents)
+        self.assertTrue((repo / "CLAUDE.md").is_symlink())
+        self.assertEqual(self.run_sync(script, "--check", "--strict-claude-symlink").returncode, 0)
+
+    def test_init_refuses_to_overwrite_drifted_claude_md(self) -> None:
+        repo, script = self.make_consumer_repo(agents_text=None, claude_mode="prose")
+
+        res = self.run_sync(script, "--init")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("CLAUDE.md", res.stderr)
+        self.assertFalse((repo / "AGENTS.md").exists())
+
+    def test_init_and_check_are_mutually_exclusive(self) -> None:
+        _, script = self.make_consumer_repo(agents_text=None, claude_mode="none")
+        res = self.run_sync(script, "--init", "--check")
+        self.assertNotEqual(res.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

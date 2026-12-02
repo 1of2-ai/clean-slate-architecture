@@ -1,6 +1,6 @@
 # Clean-Slate Architecture: Research Foundations
 
-*A verified bibliography of 2024-2026 empirical studies, benchmarks, and classical architectural lineages behind [Clean-Slate Architecture](README.md).*
+*A verified bibliography of 2024-2026 empirical studies, benchmarks, and classical architectural lineages behind [Clean-Slate Architecture](SPEC.md).*
 
 ## Overview
 

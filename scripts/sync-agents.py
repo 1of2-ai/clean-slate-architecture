@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Sync or verify a consuming repo's root AGENTS.md against the pinned CSA submodule.
+"""Initialize, sync, or verify a consuming repo's root AGENTS.md against the pinned CSA submodule.
 
 Usage:
+  python3 docs/clean-slate-architecture/scripts/sync-agents.py --init
   python3 docs/clean-slate-architecture/scripts/sync-agents.py
   python3 docs/clean-slate-architecture/scripts/sync-agents.py --check
   python3 docs/clean-slate-architecture/scripts/sync-agents.py --repo-root /path/to/repo --check
@@ -73,9 +74,36 @@ def build_synced_block(rel_csa: str, version_label: str, authoring_rules: str) -
     return f"{START_MARKER}\n{notice}\n{authoring_rules}\n{END_MARKER}"
 
 
-def render_agents(current_text: str, synced_block: str) -> str:
+def build_starter_agents(rel_csa: str, synced_block: str) -> str:
+    rel_spec = f"{rel_csa}/SPEC.md"
+    rel_upstream = f"{rel_csa}/AGENTS.md"
+    rel_script = f"{rel_csa}/scripts/sync-agents.py"
+    return (
+        "# Architecture: Clean-Slate Architecture\n\n"
+        f"Standard: [`{rel_spec}`]({rel_spec}) "
+        f"(pinned submodule; upstream kernel: [`{rel_upstream}`]({rel_upstream})).\n\n"
+        "## Commands\n"
+        f"- Populate CSA submodule (fresh clones/worktrees): `git submodule update --init {rel_csa}`\n"
+        f"- Sync CSA authoring rules after bumping submodule: `python3 {rel_script}`\n"
+        f"- Verify `AGENTS.md` and `CLAUDE.md` sync: `python3 {rel_script} --check`\n"
+        "- Test one slice (sub-second): `<run-slice-tests> slices/<target>`\n"
+        "- Test shell wiring & isolation proofs: `<run-app-tests> app`\n"
+        "- Verify build & DAG boundaries: `<check-dag>`\n\n"
+        f"{synced_block}\n\n"
+        "## Repo-Specific Rules\n"
+        "<!-- Tag each repo-specific rule with `[why: ...]` -->\n"
+    )
+
+
+def render_agents(current_text: str, synced_block: str, *, allow_append: bool = False) -> str:
     starts = list(START_PATTERN.finditer(current_text))
     ends = list(END_PATTERN.finditer(current_text))
+
+    if len(starts) == 0 and len(ends) == 0 and allow_append:
+        prefix = current_text.rstrip("\n")
+        if prefix:
+            return f"{prefix}\n\n{synced_block}\n"
+        return f"{synced_block}\n"
 
     if len(starts) != 1 or len(ends) != 1:
         raise SystemExit(
@@ -138,7 +166,9 @@ def validate_claude_md(
 
 
 def atomic_write(target_path: Path, content: str) -> None:
-    existing_mode = stat.S_IMODE(target_path.stat().st_mode)
+    existing_mode = (
+        stat.S_IMODE(target_path.stat().st_mode) if target_path.exists() else 0o644
+    )
     tmp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -166,10 +196,16 @@ def atomic_write(target_path: Path, content: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--check",
         action="store_true",
         help="Verify AGENTS.md and CLAUDE.md match the pinned CSA submodule without writing files.",
+    )
+    mode.add_argument(
+        "--init",
+        action="store_true",
+        help="Scaffold root AGENTS.md (or append markers to an existing one) and create CLAUDE.md -> AGENTS.md symlink if absent.",
     )
     parser.add_argument(
         "--repo-root",
@@ -209,20 +245,58 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
+    version_label = read_version(csa_dir)
+    upstream_text = upstream_path.read_text(encoding="utf-8")
+    authoring_rules = extract_authoring_rules(upstream_text, rel_upstream)
+    synced_block = build_synced_block(rel_csa, version_label, authoring_rules)
+
     agents_path = repo_root / "AGENTS.md"
+    claude_path = repo_root / "CLAUDE.md"
+
+    if args.init:
+        if os.path.lexists(claude_path):
+            if agents_path.is_file():
+                claude_error = validate_claude_md(
+                    repo_root, agents_path, args.strict_claude_symlink
+                )
+            else:
+                claude_error = (
+                    "CSA init error: CLAUDE.md already exists without AGENTS.md. "
+                    "Move its instructions into AGENTS.md or remove it before running --init."
+                )
+            if claude_error is not None:
+                print(claude_error, file=sys.stderr)
+                return 1
+
+        if not agents_path.is_file():
+            expected_text = build_starter_agents(rel_csa, synced_block)
+            atomic_write(agents_path, expected_text)
+            print(f"Created AGENTS.md from {rel_upstream} (CSA {version_label}).")
+        else:
+            current_text = agents_path.read_text(encoding="utf-8")
+            expected_text = render_agents(current_text, synced_block, allow_append=True)
+            if current_text != expected_text:
+                atomic_write(agents_path, expected_text)
+                print(f"Updated AGENTS.md from {rel_upstream} (CSA {version_label}).")
+            else:
+                print(
+                    f"AGENTS.md is already in sync with {rel_upstream} (CSA {version_label})."
+                )
+
+        if not os.path.lexists(claude_path):
+            os.symlink("AGENTS.md", claude_path)
+            print("Created symlink CLAUDE.md -> AGENTS.md.")
+        return 0
+
     if not agents_path.is_file():
         print(
-            f"CSA sync error: root AGENTS.md is missing at {agents_path}.",
+            f"CSA sync error: root AGENTS.md is missing at {agents_path}. "
+            f"Run `python3 {rel_csa}/scripts/sync-agents.py --init` to scaffold it.",
             file=sys.stderr,
         )
         return 1
 
-    version_label = read_version(csa_dir)
-    upstream_text = upstream_path.read_text(encoding="utf-8")
     current_text = agents_path.read_text(encoding="utf-8")
-
-    authoring_rules = extract_authoring_rules(upstream_text, rel_upstream)
-    synced_block = build_synced_block(rel_csa, version_label, authoring_rules)
     expected_text = render_agents(current_text, synced_block)
 
     claude_error = validate_claude_md(repo_root, agents_path, args.strict_claude_symlink)
