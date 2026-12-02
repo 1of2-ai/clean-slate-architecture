@@ -191,4 +191,29 @@ Research shows that long prose overviews, restated linter rules ("Lint Leakage")
 
 ### `AGENTS.md` Machine Kernel
 
-Copy [`AGENTS.md`](AGENTS.md) directly into your repository root, replace the three `<...>` placeholders under `Commands` with your stack's exact test and build-graph commands, and append any repo-specific constraints with a brief `[why: ...]` tag.
+Pin this repository as a git submodule (see below) and sync the canonical `## Authoring Rules` block from [`AGENTS.md`](AGENTS.md) into your repository root with [`scripts/sync-agents.py`](scripts/sync-agents.py). Replace the three `<...>` placeholders under `Commands` with your stack's exact test and build-graph commands, and append any repo-specific constraints under `## Repo-Specific Rules` with a brief `[why: ...]` tag.
+
+### Pinning CSA in a Repository
+
+Use one standard layout so every consuming repository upgrades cleanly with zero duplicated sync scripts:
+
+1. **Submodule contract (`.gitmodules`):** Pin at `docs/clean-slate-architecture` (or your repo's existing docs folder such as `documents/clean-slate-architecture` — `sync-agents.py` auto-detects it) over **HTTPS** at an immutable release tag (no tracking branch):
+   ```sh
+   git submodule add https://github.com/1of2-ai/clean-slate-architecture.git docs/clean-slate-architecture
+   git -C docs/clean-slate-architecture checkout v1.1.0
+   ```
+2. **Root `AGENTS.md` + `CLAUDE.md`:** Wrap the synced kernel in canonical `<!-- csa-kernel:start -->` / `<!-- csa-kernel:end -->` markers (never hardcode a CSA version string outside the markers — `sync-agents.py` stamps the pinned `VERSION` inside the block), and symlink `CLAUDE.md -> AGENTS.md` (`ln -sf AGENTS.md CLAUDE.md`, or use a single-line `@AGENTS.md` file on non-symlink platforms):
+   ```sh
+   python3 docs/clean-slate-architecture/scripts/sync-agents.py
+   ```
+3. **Verify in local gates & CI:** Wire `python3 docs/clean-slate-architecture/scripts/sync-agents.py --check` into `make check-agents` / `check-dag` / CI, set `submodules: true` on `actions/checkout@v4`, and protect `/docs/clean-slate-architecture`, `/.gitmodules`, `/AGENTS.md`, and `/CLAUDE.md` in `.github/CODEOWNERS` (plus a PR-base contract diff gate against `origin/${{ github.base_ref }}...HEAD`).
+4. **Upgrade to a new CSA release:**
+   ```sh
+   git -C docs/clean-slate-architecture fetch --tags
+   git -C docs/clean-slate-architecture checkout vX.Y.Z
+   python3 docs/clean-slate-architecture/scripts/sync-agents.py
+   ```
+5. **Fresh clone or new `git worktree`:**
+   ```sh
+   git submodule update --init docs/clean-slate-architecture
+   ```
